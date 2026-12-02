@@ -840,9 +840,17 @@ function buildRebalanceLines(dates) {
     const iso  = prevThu.toISOString().slice(0, 10);             // "YYYY-MM-DD"
     const mmdd = iso.slice(5, 7) + '/' + iso.slice(8, 10);       // "MM/DD"
     // Match 5m-style "09/10 09:30" or daily-style "2026-09-10"
-    const idx = dates.findIndex(lbl => lbl.startsWith(mmdd) || lbl === iso);
-    if (idx === -1) break;   // no more data
-    lines.push({ idx, label: 'Wk ' + (wk - 1) + '→' + wk });
+    let idx = dates.findIndex(lbl => lbl.startsWith(mmdd) || lbl === iso);
+    // Thanksgiving has no Thursday session: show the Friday boundary even
+    // though allocations carry forward unchanged, without implying a trade.
+    const fridayIso = weekFri.toISOString().slice(0, 10);
+    const thanksgivingHold = fridayIso === '2026-11-27';
+    if (idx === -1 || thanksgivingHold) {
+      const fridayMmdd = fridayIso.slice(5, 7) + '/' + fridayIso.slice(8, 10);
+      idx = dates.findIndex(lbl => lbl.startsWith(fridayMmdd) || lbl === fridayIso);
+    }
+    if (idx === -1) continue; // a holiday must not hide subsequent boundaries
+    lines.push({ idx, label: 'Wk ' + (wk - 1) + '→' + wk + (thanksgivingHold ? ' · Hold' : '') });
   }
   return lines;
 }
