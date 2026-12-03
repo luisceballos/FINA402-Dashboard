@@ -718,13 +718,39 @@ function updCmp(){
 }
 
 /* ── check existing submission ── */
+let allocationLoadVersion=0;
+async function getTeamSubmission(sec,tm,week){
+  const team=Number(tm);
+  const ids=[`S${sec}-T${team}-W${week}`,`S${sec}-T${String(team).padStart(2,'0')}-W${week}`];
+  for(const id of [...new Set(ids)]){
+    const snap=await fs.doc(`submissions/${id}`).get();
+    if(snap.exists)return snap;
+  }
+  return null;
+}
+async function latestPriorAllocation(sec,tm,week){
+  for(let previous=week-1;previous>=1;previous--){
+    const snap=await getTeamSubmission(sec,tm,previous);
+    if(!snap)continue;
+    const allocations=snap.data().allocations;
+    if(allocations && Object.values(allocations).some(v=>Number(v)>0)){
+      return {week:previous,allocations};
+    }
+  }
+  // Course baseline before the first student allocation.
+  return {week:1,allocations:{SPY:100},baseline:true};
+}
 async function onTC(){
+  const loadVersion=++allocationLoadVersion;
   const sec=$('ss')?.value, tm=$('st')?.value;
   if(!sec||!tm)return;
   try{
-    const snap=await fs.doc(`submissions/S${sec}-T${tm}-W${activeWeek}`).get();
+    const selectedWeek=activeWeek;
+    const submit=$('sb'); if(submit)submit.disabled=true;
+    const snap=await getTeamSubmission(sec,tm,selectedWeek);
+    if(loadVersion!==allocationLoadVersion)return;
     const badge=$('sub-badge'), btn=$('sb'), idm=$('id-msg');
-    if(snap.exists){
+    if(snap?.exists){
       const d=snap.data();
       const ts=d.submittedAt?new Date(d.submittedAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
       activeEtfs(weekCfg).forEach(e=>{
@@ -755,9 +781,9 @@ async function onTC(){
         </div>`;
       }
     } else {
-      // No submission yet — try to load previous week as starting point
+      // No current submission: load the latest effective allocation across gaps.
       if(badge)badge.innerHTML='';
-      if(btn){btn.disabled=false;btn.textContent='Submit Allocation';}
+      if(btn){btn.disabled=true;btn.textContent='Loading Previous Allocation...';}
       const enableSliders=()=>{
         activeEtfs(weekCfg).forEach(e=>{
           const r=document.querySelector(`#sg input[type=range][oninput*="'${e.id}'"]`);
@@ -778,29 +804,26 @@ async function onTC(){
         updTotal(); if(aiAlloc)updCmp();
         if(idm)idm.innerHTML=label;
       };
-      if(activeWeek>1){
-        try{
-          const prev=await fs.doc(`submissions/S${sec}-T${tm}-W${activeWeek-1}`).get();
-          if(prev.exists){
-            const pd=prev.data();
-            applyAlloc(pd.allocations,
-              `<div class="msg wn" style="margin-top:10px">📋 <strong>Showing your Week ${activeWeek-1} allocation as starting point.</strong> Adjust and submit when ready.</div>`);
-            const rat=$('rat'); if(rat)rat.value='';
-          }else{
-            applyAlloc({},`<div class="msg in" style="margin-top:10px">No previous submission found — all ETFs start at 0%.</div>`);
-          }
-        }catch(_){
-          applyAlloc({},'');
-          enableSliders();
-        }
-      }else{
-        applyAlloc({},'');
-        enableSliders();
-      }
+      const prior=await latestPriorAllocation(sec,tm,selectedWeek);
+      if(loadVersion!==allocationLoadVersion)return;
+      const enabled=new Set(activeEtfs(weekCfg).map(e=>e.id));
+      const inactive=Object.entries(prior.allocations).filter(([id,v])=>Number(v)>0&&!enabled.has(id));
+      const inactiveNote=inactive.length
+        ? ' Previous holdings not enabled this week: '+inactive.map(([id,v])=>`${id} ${v}%`).join(', ')+'. Reassign these weights among the enabled ETFs before submitting.' : '';
+      const explanation=prior.baseline
+        ? 'Showing the course starting allocation (100% SPY).'
+        : `Showing your latest saved allocation from Week ${prior.week}.`;
+      applyAlloc(prior.allocations,
+        `<div class="msg wn" style="margin-top:10px">📋 <strong>${explanation}</strong> Adjust and submit for Week ${selectedWeek} when ready.${inactiveNote}</div>`);
+      const rat=$('rat'); if(rat)rat.value='';
+      enableSliders();
+      if(btn){btn.disabled=false;btn.textContent='Submit Allocation';}
     }
   }catch(err){
+    if(loadVersion!==allocationLoadVersion)return;
+    const btn=$('sb'); if(btn){btn.disabled=true;btn.textContent='Reload to Try Again';}
     const idm=$('id-msg');
-    if(idm)idm.innerHTML=`<div class="msg er" style="margin-top:10px">Error: ${err.message}</div>`;
+    if(idm)idm.innerHTML='<div class="msg er" style="margin-top:10px">Could not load your saved allocation. Your saved data has not changed. Reload the page to try again.</div>';
   }
 }
 
